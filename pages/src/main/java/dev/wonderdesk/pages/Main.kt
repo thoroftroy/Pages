@@ -284,7 +284,7 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
             else -> Column(Modifier.fillMaxSize()) {
                 if (searching) Column(Modifier.background(p.window).padding(12.dp)) {
                     SearchField(query, { query = it }, if (Build.VERSION.SDK_INT >= 35) "Search this document" else "Search needs Android 15 or newer")
-                    if (hits.isNotEmpty()) Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hits.isNotEmpty()) Row(Modifier.padding(top = 6.dp).scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         hits.forEach { (pg, r) -> Chip("p. ${pg + 1} (${r.size})", pg == current, { scope.launch { list.animateScrollToItem(pg) } }) }
                     } else if (query.length >= 2) Text("No matches", style = MaterialTheme.typography.bodySmall, color = p.secondaryText, modifier = Modifier.padding(top = 6.dp))
                 }

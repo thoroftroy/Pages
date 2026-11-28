@@ -67,7 +67,7 @@ fun PhoneTab(onOpen: (Uri, String) -> Unit) {
         }
         item { SearchField(q, { q = it }, "Search " + (docs?.size ?: 0).let { if (it == 1) "1 document" else "$it documents" } + " by name or folder") }
         item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("recent" to "Recent", "name" to "A to Z", "size" to "Largest", "folder" to "By folder").forEach { (k, l) -> Chip(l, sort == k, { sort = k }) }
             }
         }
