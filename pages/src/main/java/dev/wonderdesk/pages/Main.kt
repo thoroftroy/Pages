@@ -192,6 +192,9 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     var doc by remember { mutableStateOf<Doc?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // A locked PDF: null when not asked, false when asking, true after a wrong password.
+    var askPassword by remember { mutableStateOf<Boolean?>(null) }
+    var password by remember { mutableStateOf<String?>(null) }
     var key by remember { mutableStateOf("") }
     val marks = remember { mutableStateMapOf<Int, PageMarks>() }
     val bookmarks = remember { mutableStateListOf<Bookmark>() }
@@ -213,9 +216,9 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     val hostView = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(Unit) { hostView.keepScreenOn = context.prefs("pages").getBoolean("keepAwake", true); onDispose { hostView.keepScreenOn = false } }
     LaunchedEffect(Unit) { if (context.prefs("pages").getBoolean("hideChrome", false)) chrome = false }
-    DisposableEffect(uri) {
+    DisposableEffect(uri, password) {
         val job = scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Doc(context, uri) to Store.key(context, uri) } }
+            val r = withContext(Dispatchers.IO) { runCatching { Doc(context, uri, password) to Store.key(context, uri) } }
             r.onSuccess { (d, k) ->
                 doc = d; key = k
                 val (m, b, page) = withContext(Dispatchers.IO) { Store.load(context, k) }
@@ -225,11 +228,31 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
                 Library.put(context, LibraryItem(uri.toString(), name, d.pageCount, start, System.currentTimeMillis()))
                 // cover thumbnail
                 withContext(Dispatchers.IO) { runCatching { d.render(0, 300).let { bmp -> Library.thumb(context, uri.toString()).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 90, it) } } } }
-            }.onFailure { e -> error = if (e is SecurityException || e is java.io.FileNotFoundException) "Pages no longer has access to this file. Open it again from Wayfinder or your file manager." else e.message ?: "Couldn't open this PDF" }
+            }.onFailure { e -> if (e is PasswordNeeded) { askPassword = e.wrong; return@onFailure }
+                error = if (e is SecurityException || e is java.io.FileNotFoundException) "Pages no longer has access to this file. Open it again from Wayfinder or your file manager." else e.message ?: "Couldn't open this PDF" }
         }
         onDispose { job.cancel(); doc?.close() }
     }
     val current by remember { derivedStateOf { list.firstVisibleItemIndex } }
+    // Read aloud: speaks from a page onwards, turning the pages as it goes. null when not reading.
+    var readingPage by remember { mutableStateOf<Int?>(null) }
+    var readFrom by remember { mutableIntStateOf(0) }
+    val speech = remember { Speech(context) }
+    DisposableEffect(Unit) { onDispose { speech.shutdown() } }
+    LaunchedEffect(readFrom, readingPage != null) {
+        val d = doc ?: return@LaunchedEffect
+        if (readingPage == null) { speech.stop(); return@LaunchedEffect }
+        if (!speech.ready()) { readingPage = null; toastRef.value("This phone has no text-to-speech voice. Add one in Settings › Accessibility › Text-to-speech."); return@LaunchedEffect }
+        var blank = 0
+        for (pg in readFrom until d.pageCount) {
+            readingPage = pg
+            if (list.firstVisibleItemIndex != pg) list.animateScrollToItem(pg)
+            val text = d.speakableText(pg)
+            if (text.isBlank()) { if (++blank >= 3 && blank == pg - readFrom + 1) { toastRef.value("These pages have no text to read. They may be scanned pictures."); break }; continue }
+            speech.speak(text)
+        }
+        readingPage = null
+    }
     LaunchedEffect(current, key) {
         val d = doc ?: return@LaunchedEffect
         delay(600)
@@ -272,6 +295,11 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
         menu = listOf(
             WonderMenuItem("Pages and bookmarks", WonderIcons.GridView) { sheet = "pages" },
             WonderMenuItem("Go to page…", WonderIcons.Pin) { sheet = "goto" },
+            WonderMenuItem(if (readingPage != null) "Stop reading aloud" else "Read aloud from this page", WonderIcons.VolumeUp) {
+                if (readingPage != null) readingPage = null
+                else if (Build.VERSION.SDK_INT < 35) toastRef.value("Reading aloud needs Android 15 or newer")
+                else { readFrom = current; readingPage = current }
+            },
             WonderMenuItem("Reading mode: ${paper.label}", WonderIcons.DarkMode) { paper = Paper.entries[(paper.ordinal + 1) % 3]; context.prefs("pages").edit().putString("paper", paper.name).apply() },
             WonderMenuItem("Save annotated copy", WonderIcons.Save) { exporter.launch(name.removeSuffix(".pdf") + " (annotated).pdf") },
             WonderMenuItem("Share", WonderIcons.Share) { context.share(uri, "application/pdf") { toastRef.value(it) } },
@@ -280,6 +308,21 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
         toastRef.value = LocalToast.current
         when {
             error != null -> EmptyState("Can't open this PDF", error!!, icon = WonderIcons.PictureAsPdf)
+            askPassword != null && d == null -> {
+                var typed by remember { mutableStateOf("") }
+                var show by remember { mutableStateOf(false) }
+                fun submit() { if (typed.isNotEmpty()) { askPassword = null; password = typed } }
+                EmptyState("This PDF is locked", if (askPassword == true) "That password didn't open it. Check it and try again." else "Type its password to read it. Pages doesn't keep the password.", icon = WonderIcons.Lock) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(typed, { typed = it }, singleLine = true, label = { Text("Password") },
+                            visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { submit() }),
+                            trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } })
+                        WButton("Open", { submit() }, icon = WonderIcons.LockOpen, kind = ButtonKind.Primary, enabled = typed.isNotEmpty())
+                    }
+                }
+            }
             d == null -> LoadingPane("Opening the document", detail = "Reading its pages")
             else -> Column(Modifier.fillMaxSize()) {
                 if (searching) Column(Modifier.background(p.window).padding(12.dp)) {
@@ -287,6 +330,13 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
                     if (hits.isNotEmpty()) Row(Modifier.padding(top = 6.dp).scrollRow(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         hits.forEach { (pg, r) -> Chip("p. ${pg + 1} (${r.size})", pg == current, { scope.launch { list.animateScrollToItem(pg) } }) }
                     } else if (query.length >= 2) Text("No matches", style = MaterialTheme.typography.bodySmall, color = p.secondaryText, modifier = Modifier.padding(top = 6.dp))
+                }
+                readingPage?.let { rp ->
+                    Row(Modifier.fillMaxWidth().background(p.window).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(WonderIcons.VolumeUp, null, tint = p.accent)
+                        Text("Reading page ${rp + 1} aloud", Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                        WButton("Stop", { readingPage = null }, kind = ButtonKind.Secondary)
+                    }
                 }
                 var dtCount by remember { mutableIntStateOf(0) }
                 var viewH by remember { mutableIntStateOf(1) }

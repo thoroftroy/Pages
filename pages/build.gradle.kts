@@ -23,5 +23,6 @@ afterEvaluate {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.exifinterface:exifinterface:1.3.6")
 }

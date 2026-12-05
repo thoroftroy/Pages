@@ -8,7 +8,7 @@ Read, mark up and make PDFs.
 - Text search with highlighted matches (Android 15 or newer).
 - Bookmarks with names, plus a pen, highlighter, sticky notes and an eraser on any page. Save an annotated copy, share, or print.
 - **Create**: make PDFs from photos, camera scans or typed text, or merge several PDFs into one.
-- Locked (password-protected) PDFs can't be opened yet.
+- Opens password-protected PDFs, and reads documents aloud in your phone's voice (Android 15 or newer).
 
 ## Install and update
 

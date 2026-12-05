@@ -24,11 +24,19 @@ import org.json.JSONObject
 import java.io.OutputStream
 import java.security.MessageDigest
 
+/** A locked PDF: ask for its password. [wrong] is true when the one given didn't open it. */
+class PasswordNeeded(val wrong: Boolean) : Exception(if (wrong) "That password didn't open it" else "This PDF is locked with a password")
+
 /** One open PDF. PdfRenderer allows one page open at a time, so every call goes through [lock]. */
-class Doc(context: Context, val uri: Uri) {
+class Doc(context: Context, val uri: Uri, password: String? = null) {
     private val pfd: ParcelFileDescriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IllegalStateException("Couldn't open that file")
-    private val renderer: PdfRenderer = try { PdfRenderer(pfd) } catch (e: SecurityException) { pfd.close(); throw IllegalStateException("This PDF is password protected. Pages can't open locked PDFs yet.") }
-        catch (e: Exception) { pfd.close(); throw IllegalStateException("This file isn't a readable PDF") }
+    private val renderer: PdfRenderer = try {
+        if (password != null && Build.VERSION.SDK_INT >= 35) PdfRenderer(pfd, android.graphics.pdf.LoadParams.Builder().setPassword(password).build()) else PdfRenderer(pfd)
+    } catch (e: SecurityException) {
+        pfd.close()
+        if (Build.VERSION.SDK_INT >= 35) throw PasswordNeeded(password != null)
+        throw IllegalStateException("This PDF is locked with a password. Opening locked PDFs needs Android 15 or newer.")
+    } catch (e: Exception) { pfd.close(); throw IllegalStateException("This file isn't a readable PDF") }
     private val lock = Mutex()
     val pageCount = renderer.pageCount
     val sizes: List<Pair<Int, Int>> = (0 until pageCount).map { i -> renderer.openPage(i).use { it.width to it.height } }
@@ -61,6 +69,10 @@ class Doc(context: Context, val uri: Uri) {
         if (Build.VERSION.SDK_INT < 35) return ""
         renderer.openPage(page).use { p -> runCatching { p.textContents.joinToString("\n") { it.text } }.getOrDefault("") }
     }
+
+    /** A page's text as sentences to speak: words split over a line break are joined and lines run together. */
+    suspend fun speakableText(page: Int): String = pageText(page)
+        .replace(Regex("-\\s*\\n\\s*"), "").replace(Regex("\\s*\\n\\s*"), " ").replace(Regex("\\s{2,}"), " ").trim()
 
     fun close() { runCatching { renderer.close() }; runCatching { pfd.close() } }
 }

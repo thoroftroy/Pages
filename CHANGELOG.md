@@ -1,5 +1,10 @@
 # Pages changelog
 
+## v0.8.0
+
+- **Opens password-protected PDFs.** A locked PDF asks for its password (with Show to check what you typed) and opens once it's right; a wrong one says so. Pages doesn't keep the password. Needs Android 15 or newer
+- **Read aloud.** Menu › Read aloud from this page reads the document in your phone's voice, turning the pages as it goes, with a Stop bar at the top. Pages that are only scanned pictures say they have no text to read. Needs Android 15 or newer
+
 ## v0.7.4
 
 - Fixed the thin bright horizontal lines across the moving background: the strips of light were drawn overlapping by a pixel, so every strip edge showed. They now meet exactly and fade smoothly
