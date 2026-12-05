@@ -1,5 +1,10 @@
 # Pages changelog
 
+## v0.8.1
+
+- Read aloud keeps going with the screen off or while you use another app. Before, it stopped at the end of the page it was on
+- While reading, a notification shows the page and has a Stop button, so you can stop it from the lock screen
+
 ## v0.8.0
 
 - **Opens password-protected PDFs.** A locked PDF asks for its password (with Show to check what you typed) and opens once it's right; a wrong one says so. Pages doesn't keep the password. Needs Android 15 or newer

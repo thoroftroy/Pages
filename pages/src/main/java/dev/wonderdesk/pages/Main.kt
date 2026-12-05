@@ -238,19 +238,29 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     var readingPage by remember { mutableStateOf<Int?>(null) }
     var readFrom by remember { mutableIntStateOf(0) }
     val speech = remember { Speech(context) }
+    // Asked once, the first time you read aloud, so the Stop button can show on the lock screen. Reading works either way.
+    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     DisposableEffect(Unit) { onDispose { speech.shutdown() } }
     LaunchedEffect(readFrom, readingPage != null) {
         val d = doc ?: return@LaunchedEffect
         if (readingPage == null) { speech.stop(); return@LaunchedEffect }
         if (!speech.ready()) { readingPage = null; toastRef.value("This phone has no text-to-speech voice. Add one in Settings › Accessibility › Text-to-speech."); return@LaunchedEffect }
         var blank = 0
-        for (pg in readFrom until d.pageCount) {
-            readingPage = pg
-            if (list.firstVisibleItemIndex != pg) list.animateScrollToItem(pg)
-            val text = d.speakableText(pg)
-            if (text.isBlank()) { if (++blank >= 3 && blank == pg - readFrom + 1) { toastRef.value("These pages have no text to read. They may be scanned pictures."); break }; continue }
-            speech.speak(text)
-        }
+        // Keeps going with the screen off: a foreground service stops Android freezing Pages, and the page turn
+        // is not waited for (animations don't run while the screen is off).
+        var stopped = false
+        ReadAloudService.start(context, name) { stopped = true; speech.stop() }
+        try {
+            for (pg in readFrom until d.pageCount) {
+                if (stopped) break
+                readingPage = pg
+                ReadAloudService.page(context, pg, d.pageCount)
+                if (list.firstVisibleItemIndex != pg) launch { runCatching { list.animateScrollToItem(pg) } }
+                val text = d.speakableText(pg)
+                if (text.isBlank()) { if (++blank >= 3 && blank == pg - readFrom + 1) { toastRef.value("These pages have no text to read. They may be scanned pictures."); break }; continue }
+                speech.speak(text)
+            }
+        } finally { ReadAloudService.stop(context) }
         readingPage = null
     }
     LaunchedEffect(current, key) {
@@ -298,7 +308,11 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
             WonderMenuItem(if (readingPage != null) "Stop reading aloud" else "Read aloud from this page", WonderIcons.VolumeUp) {
                 if (readingPage != null) readingPage = null
                 else if (Build.VERSION.SDK_INT < 35) toastRef.value("Reading aloud needs Android 15 or newer")
-                else { readFrom = current; readingPage = current }
+                else {
+                    if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        runCatching { askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                    readFrom = current; readingPage = current
+                }
             },
             WonderMenuItem("Reading mode: ${paper.label}", WonderIcons.DarkMode) { paper = Paper.entries[(paper.ordinal + 1) % 3]; context.prefs("pages").edit().putString("paper", paper.name).apply() },
             WonderMenuItem("Save annotated copy", WonderIcons.Save) { exporter.launch(name.removeSuffix(".pdf") + " (annotated).pdf") },
