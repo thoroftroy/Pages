@@ -1,5 +1,9 @@
 # Pages changelog
 
+## v0.8.2
+
+- Fixed a rare crash when starting Read aloud while the phone was very busy: the notification has to appear within a few seconds, and if the screen was stalled Android closed the app. It now starts in a way that has no such deadline
+
 ## v0.8.1
 
 - Read aloud keeps going with the screen off or while you use another app. Before, it stopped at the end of the page it was on

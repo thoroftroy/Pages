@@ -22,7 +22,7 @@ class ReadAloudService : Service() {
         if (intent?.action == ACTION_STOP) { onStop?.invoke(); stopSelf(); return START_NOT_STICKY }
         if (onStop == null) { stopSelf(); return START_NOT_STICKY }
         val n = build(this)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(ID, n)
+        runCatching { if (Build.VERSION.SDK_INT >= 29) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) else startForeground(ID, n) }.onFailure { stopSelf() }
         return START_NOT_STICKY
     }
 
@@ -37,7 +37,7 @@ class ReadAloudService : Service() {
 
         fun start(c: Context, name: String, stop: () -> Unit) {
             onStop = stop; title = name; line = ""
-            runCatching { c.startForegroundService(Intent(c, ReadAloudService::class.java)) }
+            runCatching { c.startService(Intent(c, ReadAloudService::class.java)) } // not startForegroundService: that one crashes the app if the main thread stalls before promotion
         }
         fun page(c: Context, page: Int, pages: Int) {
             line = "Page ${page + 1} of $pages"
