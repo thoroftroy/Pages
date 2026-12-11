@@ -29,6 +29,8 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -213,6 +215,9 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     val toastRef = remember { mutableStateOf<(String) -> Unit>({}) }
     var chrome by remember { mutableStateOf(true) }
+    // Text view: the pages' words laid out again at any size, wrapped to the screen, so big text never needs panning sideways.
+    var textView by rememberSaveable { mutableStateOf(Build.VERSION.SDK_INT >= 35 && context.prefs("pages").getBoolean("textView", false)) }
+    var textSize by remember { mutableFloatStateOf(context.prefs("pages").getFloat("textSize", 19f)) }
     val hostView = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(Unit) { hostView.keepScreenOn = context.prefs("pages").getBoolean("keepAwake", true); onDispose { hostView.keepScreenOn = false } }
     LaunchedEffect(Unit) { if (context.prefs("pages").getBoolean("hideChrome", false)) chrome = false }
@@ -314,6 +319,9 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
                     readFrom = current; readingPage = current
                 }
             },
+            WonderMenuItem(if (textView) "Page view" else "Text view (bigger text that fits)", WonderIcons.FormatSize) {
+                if (!textView && Build.VERSION.SDK_INT < 35) toastRef.value("Text view needs Android 15 or newer") else { textView = !textView; tool = null; context.prefs("pages").edit().putBoolean("textView", textView).apply() }
+            },
             WonderMenuItem("Reading mode: ${paper.label}", WonderIcons.DarkMode) { paper = Paper.entries[(paper.ordinal + 1) % 3]; context.prefs("pages").edit().putString("paper", paper.name).apply() },
             WonderMenuItem("Save annotated copy", WonderIcons.Save) { exporter.launch(name.removeSuffix(".pdf") + " (annotated).pdf") },
             WonderMenuItem("Share", WonderIcons.Share) { context.share(uri, "application/pdf") { toastRef.value(it) } },
@@ -351,6 +359,10 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
                         Text("Reading page ${rp + 1} aloud", Modifier.weight(1f).padding(horizontal = 10.dp), style = MaterialTheme.typography.bodyMedium)
                         WButton("Stop", { readingPage = null }, kind = ButtonKind.Secondary)
                     }
+                }
+                if (textView) {
+                    TextReflow(d, list, paper, textSize, { textSize = it; context.prefs("pages").edit().putFloat("textSize", it).apply() }, onPageView = { textView = false; context.prefs("pages").edit().putBoolean("textView", false).apply() })
+                    return@Column
                 }
                 var dtCount by remember { mutableIntStateOf(0) }
                 var viewH by remember { mutableIntStateOf(1) }
@@ -484,6 +496,72 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     busy?.let { WonderDialog(onDismissRequest = {}, title = { Text(it) }, text = { AquaProgress(null, Modifier.fillMaxWidth()) }, confirmButton = {}) }
 }
 
+
+/**
+ * The document as plain text, one block per page, wrapped to the screen at the size you choose. Uses the same list position as
+ * the page view, so switching keeps your place. A page with no text (a scan or a picture) is shown as its image instead.
+ */
+@Composable
+private fun TextReflow(doc: Doc, list: androidx.compose.foundation.lazy.LazyListState, paper: Paper, size: Float, onSize: (Float) -> Unit, onPageView: () -> Unit) {
+    val p = wonderPalette()
+    val (bg, fg) = when (paper) { Paper.Night -> Color(0xFF15171A) to Color(0xFFE4E6EA); Paper.Sepia -> Color(0xFFF4ECD8) to Color(0xFF3B2F22); else -> Color(0xFFFCFCFA) to Color(0xFF1C1E21) }
+    Column(Modifier.fillMaxSize().background(bg)) {
+        Row(Modifier.fillMaxWidth().background(p.window).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onSize((size - 2f).coerceAtLeast(12f)) }) { Text("A−", style = MaterialTheme.typography.titleMedium) }
+            Text("${size.toInt()}", Modifier.width(36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = p.secondaryText)
+            TextButton(onClick = { onSize((size + 2f).coerceAtMost(48f)) }) { Text("A+", style = MaterialTheme.typography.titleLarge) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onPageView) { Text("Page view") }
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val widthPx = constraints.maxWidth
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)) {
+                items(doc.pageCount, key = { it }) { i ->
+                    val text by produceState<String?>(null, i) { value = withContext(Dispatchers.IO) { runCatching { doc.pageText(i) }.getOrDefault("") } }
+                    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+                        Text("Page ${i + 1}", style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = .5f), modifier = Modifier.padding(bottom = 6.dp))
+                        val t = text
+                        when {
+                            t == null -> Box(Modifier.fillMaxWidth().height(120.dp))
+                            t.isBlank() -> {
+                                val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, i, widthPx) { value = withContext(Dispatchers.IO) { runCatching { doc.render(i, widthPx).asImageBitmap() }.getOrNull() } }
+                                img?.let { Image(it, "Page ${i + 1}", Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth) }
+                                    ?: Box(Modifier.fillMaxWidth().height(200.dp))
+                            }
+                            else -> androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(tidyPdfText(t), color = fg, fontSize = size.sp, lineHeight = (size * 1.45f).sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** PDF text comes line by line as printed: join the broken lines back into paragraphs and mend words split with a hyphen. */
+internal fun tidyPdfText(raw: String): String {
+    val lines = raw.replace("\r", "").split('\n').map { it.trimEnd() }
+    val sb = StringBuilder()
+    for ((k, line) in lines.withIndex()) {
+        val l = line.trim()
+        if (l.isEmpty()) { if (sb.isNotEmpty() && !sb.endsWith("\n\n")) sb.append("\n\n"); continue }
+        if (sb.isEmpty() || sb.endsWith("\n")) { sb.append(l); continue }
+        val prev = sb.last()
+        val endsSentence = prev in ".!?:" && (l.firstOrNull()?.isUpperCase() == true)
+        val bullet = l.first() in "•-–*" || Regex("^\\d+[.)] ").containsMatchIn(l)
+        // A short line without an ending, followed by a capital, is a heading: keep it on its own line.
+        val prevLine = lines.getOrNull(k - 1)?.trim().orEmpty()
+        val heading = prevLine.length in 1..40 && prev.isLetterOrDigit() && l.first().isUpperCase() && !sb.endsWith("\n")
+        when {
+            prev == '-' && l.first().isLowerCase() -> { sb.setLength(sb.length - 1); sb.append(l) }
+            heading -> sb.append("\n\n").append(l)
+            bullet || (endsSentence && lines.getOrNull(k - 1)?.trim()?.length ?: 0 < 45) -> sb.append('\n').append(l)
+            else -> sb.append(' ').append(l)
+        }
+    }
+    return sb.toString().trim()
+}
 
 @Composable
 private fun PageIndicator(current: Int, total: Int, modifier: Modifier, onClick: () -> Unit) {
