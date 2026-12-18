@@ -213,6 +213,8 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     var sheet by remember { mutableStateOf<String?>(null) }
     var editNote by remember { mutableStateOf<Triple<Int, Int, Note>?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
+    var busyDetail by remember { mutableStateOf<String?>(null) }
+    var busyPart by remember { mutableStateOf<Float?>(null) }
     val toastRef = remember { mutableStateOf<(String) -> Unit>({}) }
     var chrome by remember { mutableStateOf(true) }
     // Text view: the pages' words laid out again at any size, wrapped to the screen, so big text never needs panning sideways.
@@ -284,9 +286,9 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { out ->
         val d = doc ?: return@rememberLauncherForActivityResult
         if (out == null) return@rememberLauncherForActivityResult
-        busy = "Saving annotated copy…"
+        busy = "Saving annotated copy"; busyDetail = "Drawing page 1 of ${d.pageCount}"; busyPart = 0f
         scope.launch {
-            val r = runCatching { context.contentResolver.openOutputStream(out, "wt")!!.use { os -> Maker.exportAnnotated(d, marks.toMap(), os) { n -> busy = "Saving page $n of ${d.pageCount}" } } }
+            val r = runCatching { context.contentResolver.openOutputStream(out, "wt")!!.use { os -> Maker.exportAnnotated(d, marks.toMap(), os) { n -> busyPart = n.toFloat() / d.pageCount; busyDetail = if (n < d.pageCount) "Drawing page ${n + 1} of ${d.pageCount} with your marks" else "Writing the file" } } }
             busy = null; toastRef.value(r.fold({ "Saved" }, { it.message ?: "Couldn't save" }))
         }
     }
@@ -493,7 +495,7 @@ private fun Reader(uri: Uri, name: String, onClose: () -> Unit) {
             else TextButton(onClick = { editNote = null }) { Text("Cancel") }
         })
     }
-    busy?.let { WonderDialog(onDismissRequest = {}, title = { Text(it) }, text = { AquaProgress(null, Modifier.fillMaxWidth()) }, confirmButton = {}) }
+    busy?.let { WorkDialog(it, busyDetail, busyPart) }
 }
 
 
@@ -694,6 +696,8 @@ private fun CreateTab(onCreated: (Uri) -> Unit) {
     val p = wonderPalette()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf<String?>(null) }
+    var busyDetail by remember { mutableStateOf<String?>(null) }
+    var busyPart by remember { mutableStateOf<Float?>(null) }
     val toastRef = remember { mutableStateOf<(String) -> Unit>({}) }
     val images = remember { mutableStateListOf<Uri>() }
     val merges = remember { mutableStateListOf<Uri>() }
@@ -712,7 +716,7 @@ private fun CreateTab(onCreated: (Uri) -> Unit) {
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { out ->
         val job = pending ?: return@rememberLauncherForActivityResult
         if (out == null) return@rememberLauncherForActivityResult
-        busy = "Making PDF…"
+        busy = "Making ${context.displayName(out)}"; busyDetail = "Reading the first page"; busyPart = null
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { context.contentResolver.openOutputStream(out, "wt")!!.use { job(it) } } }
             busy = null
@@ -739,7 +743,7 @@ private fun CreateTab(onCreated: (Uri) -> Unit) {
                     WButton("Add photos", { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.weight(1f), icon = WonderIcons.AddPhotoAlternate)
                     WButton("Scan page", { scan() }, Modifier.weight(1f), icon = WonderIcons.PhotoCamera)
                 }
-                WButton("Make PDF", { val list = images.toList(); pending = { os -> Maker.fromImages(context, list, os, fit = true) { n -> scope.launch { busy = "Adding page $n" } } }; saver.launch("Scan ${java.time.LocalDate.now()}.pdf") },
+                WButton("Make PDF", { val list = images.toList(); pending = { os -> Maker.fromImages(context, list, os, fit = true) { n -> scope.launch { busyPart = n.toFloat() / list.size; busyDetail = if (n < list.size) "Adding picture ${n + 1} of ${list.size}" else "Writing the file" } } }; saver.launch("Scan ${java.time.LocalDate.now()}.pdf") },
                     Modifier.fillMaxWidth(), icon = WonderIcons.PictureAsPdf, kind = ButtonKind.Primary)
                 WButton("Cancel", { images.clear(); mode = null }, kind = ButtonKind.Plain)
             }
@@ -765,7 +769,7 @@ private fun CreateTab(onCreated: (Uri) -> Unit) {
                     }
                 }
                 WButton("Add PDFs", { pickPdfs.launch(arrayOf("application/pdf")) }, Modifier.fillMaxWidth(), icon = WonderIcons.Add)
-                WButton("Merge", { val list = merges.toList(); pending = { os -> Maker.merge(context, list, os) { n -> scope.launch { busy = "Adding page $n" } } }; saver.launch("Merged.pdf") },
+                WButton("Merge", { val list = merges.toList(); pending = { os -> Maker.merge(context, list, os) { n -> scope.launch { busyDetail = "Added page $n, from ${list.size} files" } } }; saver.launch("Merged.pdf") },
                     Modifier.fillMaxWidth(), icon = WonderIcons.Layers, kind = ButtonKind.Primary, enabled = merges.size >= 2)
                 Text("Merged pages are saved as images, so the text in them can't be searched.", style = MaterialTheme.typography.bodySmall, color = p.secondaryText)
             }
@@ -781,7 +785,7 @@ private fun CreateTab(onCreated: (Uri) -> Unit) {
             }
         }
     }
-    busy?.let { WonderDialog(onDismissRequest = {}, title = { Text(it) }, text = { AquaProgress(null, Modifier.fillMaxWidth()) }, confirmButton = {}) }
+    busy?.let { WorkDialog(it, busyDetail, busyPart) }
 }
 
 /** Reading comfort and gestures. */

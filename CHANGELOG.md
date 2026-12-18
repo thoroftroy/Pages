@@ -1,5 +1,9 @@
 # Pages changelog
 
+## v0.9.1
+
+- **Waiting screens say what is happening**: saving an annotated copy, making a PDF from pictures and merging show the page they are on, a bar where the length is known, and when the file is being written
+
 ## v0.9.0
 
 - **Text view: bigger text that fits.** ⋮ › Text view lays the document's words out again as plain text that wraps to the screen, so you can make it as large as you like (A− and A+, from 12 to 48) and never pan sideways. Broken lines are joined back into paragraphs, words split with a hyphen are mended, and headings keep their own line. You can select and copy the text. A page with no text in it (a scan or a photo) shows as its picture. Pages remembers the view and the size; Page view switches back. Needs Android 15 or newer, like search
