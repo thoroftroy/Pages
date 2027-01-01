@@ -1,5 +1,9 @@
 # Pages changelog
 
+## v0.9.2
+
+- **Every question and name box follows your look.** Many of them had stock purple buttons, and stayed light in the dark looks
+
 ## v0.9.1
 
 - **Waiting screens say what is happening**: saving an annotated copy, making a PDF from pictures and merging show the page they are on, a bar where the length is known, and when the file is being written
